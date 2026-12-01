@@ -36,6 +36,6 @@ func ExponentialBackoff(baseDelay, maxDelay time.Duration) (func(retry int) time
 		if upperBound > maxDelay {
 			upperBound = maxDelay
 		}
-		return time.Duration(rand.Int64N(int64(upperBound))) // #nosec G404 -- jitter, not security
+		return time.Duration(rand.Int64N(int64(upperBound)))
 	}, nil
 }

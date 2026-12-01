@@ -1,6 +1,7 @@
-.PHONY: test lint fmt
+.PHONY: test lint audit fmt
 
 GOTOOL = go tool -modfile=tools/tools.mod
+MIN_GO = $(shell go list -m -f '{{.GoVersion}}')
 
 test:
 	go test -v -race ./...
@@ -8,7 +9,9 @@ test:
 lint:
 	go vet ./...
 	$(GOTOOL) staticcheck ./...
-	$(GOTOOL) gosec -quiet ./...
+
+audit:
+	GOTOOLCHAIN=go$(MIN_GO) $(GOTOOL) govulncheck ./...
 
 fmt:
 	$(GOTOOL) goimports -l -w .

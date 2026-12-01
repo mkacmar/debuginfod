@@ -31,7 +31,7 @@ func (r *race) Fetch(ctx context.Context, k key.Key) (io.ReadCloser, Metadata, e
 	results := make(chan raceResult, n)
 
 	for i, src := range r.sources {
-		srcCtx, cancel := context.WithCancel(ctx) // #nosec G118 -- cancel is stored in cancels[i] and invoked either via drainLosers on a winner or via the cleanup loop below
+		srcCtx, cancel := context.WithCancel(ctx)
 		cancels[i] = cancel
 		go func(i int, src source, ctx context.Context) {
 			body, meta, err := src.Fetch(ctx, k)
