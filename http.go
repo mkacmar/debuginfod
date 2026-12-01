@@ -101,6 +101,9 @@ func normalizeServerURLs(urls []string) ([]string, error) {
 		if parsed.Host == "" {
 			return nil, fmt.Errorf("debuginfod: server URL %q has no host", raw)
 		}
+		if parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
+			return nil, fmt.Errorf("debuginfod: server URL %q must not have a query or fragment", raw)
+		}
 		parsed.Scheme = scheme
 		parsed.Host = strings.ToLower(parsed.Host)
 		parsed.Path = strings.TrimRight(parsed.Path, "/")

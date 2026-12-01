@@ -59,7 +59,7 @@ func TestNormalizeServerURLs(t *testing.T) {
 		}{
 			{"trim trailing slash", []string{"http://srv/"}, []string{"http://srv"}},
 			{"lowercase scheme and host", []string{"HTTP://Example.COM/Path"}, []string{"http://example.com/Path"}},
-			{"preserve path query port", []string{"https://srv:8080/sub?q=1"}, []string{"https://srv:8080/sub?q=1"}},
+			{"preserve path and port", []string{"https://srv:8080/sub"}, []string{"https://srv:8080/sub"}},
 			{"dedup after normalize", []string{"http://srv", "http://srv/", "HTTP://SRV"}, []string{"http://srv"}},
 			{"distinct entries kept in order", []string{"http://b", "http://a"}, []string{"http://b", "http://a"}},
 		}
@@ -92,6 +92,9 @@ func TestNormalizeServerURLs(t *testing.T) {
 			{"unsupported scheme file", "file:///etc/passwd"},
 			{"scheme but no host", "http://"},
 			{"unparseable", "http://[bad"},
+			{"query", "https://srv/?x=1"},
+			{"empty query", "https://srv/?"},
+			{"fragment", "https://srv#frag"},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
