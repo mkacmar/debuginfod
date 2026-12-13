@@ -7,14 +7,21 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 
 	"go.kacmar.sk/debuginfod/key"
 )
 
-func newTestUpstream(serverURL string) *upstream {
+func newTestUpstream(t *testing.T, serverURL string) *upstream {
+	t.Helper()
+	parsed, err := url.Parse(serverURL)
+	if err != nil {
+		t.Fatalf("parse server URL: %v", err)
+	}
 	return &upstream{
-		serverURL:  serverURL,
+		serverURL:  parsed,
 		httpClient: http.DefaultClient,
 		userAgent:  "test-agent",
 	}
@@ -24,7 +31,7 @@ func TestUpstream_SuccessReturnsBody(t *testing.T) {
 	body := "the bytes"
 	srv := staticServer(t, body)
 
-	src := newTestUpstream(srv.URL)
+	src := newTestUpstream(t, srv.URL)
 	rc, _, err := src.Fetch(context.Background(), testKey)
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
@@ -45,7 +52,7 @@ func TestUpstream_ParsesMetadataHeaders(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	src := newTestUpstream(srv.URL)
+	src := newTestUpstream(t, srv.URL)
 	rc, meta, err := src.Fetch(context.Background(), testKey)
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
@@ -74,7 +81,7 @@ func TestUpstream_MetadataBestEffort(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	src := newTestUpstream(srv.URL)
+	src := newTestUpstream(t, srv.URL)
 	rc, meta, err := src.Fetch(context.Background(), testKey)
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
@@ -94,7 +101,8 @@ func TestUpstream_SendsUserAgent(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	src := &upstream{serverURL: srv.URL, httpClient: http.DefaultClient, userAgent: "my-agent/1.0"}
+	src := newTestUpstream(t, srv.URL)
+	src.userAgent = "my-agent/1.0"
 	rc, _, err := src.Fetch(context.Background(), testKey)
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
@@ -135,7 +143,7 @@ func TestUpstream_StatusMapping(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			src := newTestUpstream(srv.URL)
+			src := newTestUpstream(t, srv.URL)
 			_, _, err := src.Fetch(context.Background(), testKey)
 			if err == nil {
 				t.Fatalf("status %d: expected error", tc.code)
@@ -151,13 +159,34 @@ func TestUpstream_StatusMapping(t *testing.T) {
 }
 
 func TestUpstream_NetworkErrorIsNotErrNotFound(t *testing.T) {
-	src := newTestUpstream(unreachableURL(t))
+	src := newTestUpstream(t, unreachableURL(t))
 	_, _, err := src.Fetch(context.Background(), testKey)
 	if err == nil {
 		t.Fatal("expected error from unreachable server")
 	}
 	if errors.Is(err, ErrNotFound) {
 		t.Errorf("network failure must not be reported as ErrNotFound: %v", err)
+	}
+}
+
+func TestUpstream_RedactsPasswordInErrors(t *testing.T) {
+	var gotUser, gotPass string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUser, gotPass, _ = r.BasicAuth()
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	src := newTestUpstream(t, "http://user:secret@"+srv.Listener.Addr().String())
+	_, _, err := src.Fetch(context.Background(), testKey)
+	if err == nil {
+		t.Fatal("expected error from server returning 500")
+	}
+	if strings.Contains(err.Error(), "secret") {
+		t.Errorf("error must not contain password: %v", err)
+	}
+	if gotUser != "user" || gotPass != "secret" {
+		t.Errorf("basic auth = %q/%q, want user/secret", gotUser, gotPass)
 	}
 }
 
@@ -170,7 +199,7 @@ func TestUpstream_PropagatesContextCancellation(t *testing.T) {
 	defer srv.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())
-	src := newTestUpstream(srv.URL)
+	src := newTestUpstream(t, srv.URL)
 
 	errCh := make(chan error, 1)
 	go func() {

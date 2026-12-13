@@ -3,6 +3,7 @@ package debuginfod
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,35 +17,36 @@ import (
 // upstream fetches artifacts from a single debuginfod server.
 // 200 returns the response body, 401/403 produce ErrAuthRequired, other 4xx produce ErrNotFound, 5xx/429/transport failures bubble up as retryable errors.
 type upstream struct {
-	serverURL  string
+	serverURL  *url.URL
 	httpClient *http.Client
 	userAgent  string
 }
 
 func (s *upstream) Fetch(ctx context.Context, k key.Key) (io.ReadCloser, Metadata, error) {
-	endpoint := s.serverURL + buildURLPath(k)
+	redactedURL := s.serverURL.Redacted()
+	endpoint := s.serverURL.String() + buildURLPath(k)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil, Metadata{}, fmt.Errorf("%s: %w", s.serverURL, err)
+		return nil, Metadata{}, fmt.Errorf("%s: %w", redactedURL, err)
 	}
 	req.Header.Set("User-Agent", s.userAgent)
 
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
-		return nil, Metadata{}, fmt.Errorf("%s: %w", s.serverURL, err)
+		return nil, Metadata{}, fmt.Errorf("%s: %w", redactedURL, err)
 	}
 
 	if resp.StatusCode != http.StatusOK {
 		_ = resp.Body.Close()
 		if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
-			return nil, Metadata{}, fmt.Errorf("%s: server returned %d", s.serverURL, resp.StatusCode)
+			return nil, Metadata{}, fmt.Errorf("%s: server returned %d", redactedURL, resp.StatusCode)
 		}
 		sentinel := ErrNotFound
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 			sentinel = ErrAuthRequired
 		}
-		return nil, Metadata{}, fmt.Errorf("%s: server returned %d: %w", s.serverURL, resp.StatusCode, sentinel)
+		return nil, Metadata{}, fmt.Errorf("%s: server returned %d: %w", redactedURL, resp.StatusCode, sentinel)
 	}
 
 	return resp.Body, parseMetadata(resp.Header), nil
@@ -86,23 +88,27 @@ func escapeSourcePath(path string) string {
 	return strings.Join(parts, "/")
 }
 
-func normalizeServerURLs(urls []string) ([]string, error) {
+func normalizeServerURLs(urls []string) ([]*url.URL, error) {
 	seen := make(map[string]struct{}, len(urls))
-	out := make([]string, 0, len(urls))
-	for _, raw := range urls {
+	out := make([]*url.URL, 0, len(urls))
+	for i, raw := range urls {
 		parsed, err := url.Parse(raw)
 		if err != nil {
-			return nil, fmt.Errorf("debuginfod: invalid server URL %q: %w", raw, err)
+			var urlErr *url.Error
+			if errors.As(err, &urlErr) {
+				err = urlErr.Err
+			}
+			return nil, fmt.Errorf("debuginfod: invalid ServerURLs[%d]: %w", i, err)
 		}
 		scheme := strings.ToLower(parsed.Scheme)
 		if scheme != "http" && scheme != "https" {
-			return nil, fmt.Errorf("debuginfod: server URL %q must use http or https", raw)
+			return nil, fmt.Errorf("debuginfod: server URL %q must use http or https", parsed.Redacted())
 		}
 		if parsed.Host == "" {
-			return nil, fmt.Errorf("debuginfod: server URL %q has no host", raw)
+			return nil, fmt.Errorf("debuginfod: server URL %q has no host", parsed.Redacted())
 		}
 		if parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
-			return nil, fmt.Errorf("debuginfod: server URL %q must not have a query or fragment", raw)
+			return nil, fmt.Errorf("debuginfod: server URL %q must not have a query or fragment", parsed.Redacted())
 		}
 		parsed.Scheme = scheme
 		parsed.Host = strings.ToLower(parsed.Host)
@@ -112,7 +118,7 @@ func normalizeServerURLs(urls []string) ([]string, error) {
 			continue
 		}
 		seen[normalized] = struct{}{}
-		out = append(out, normalized)
+		out = append(out, parsed)
 	}
 	return out, nil
 }

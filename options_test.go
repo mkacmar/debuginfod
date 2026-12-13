@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -73,7 +74,7 @@ func TestNormalizeServerURLs(t *testing.T) {
 					t.Fatalf("len = %d, want %d (%v)", len(got), len(tc.want), got)
 				}
 				for i := range got {
-					if got[i] != tc.want[i] {
+					if got[i].String() != tc.want[i] {
 						t.Errorf("[%d] = %q, want %q", i, got[i], tc.want[i])
 					}
 				}
@@ -95,11 +96,19 @@ func TestNormalizeServerURLs(t *testing.T) {
 			{"query", "https://srv/?x=1"},
 			{"empty query", "https://srv/?"},
 			{"fragment", "https://srv#frag"},
+			{"unparseable with password", "http://user:secret@[bad"},
+			{"unsupported scheme with password", "ftp://user:secret@srv"},
+			{"no host with password", "http://user:secret@"},
+			{"query with password", "https://user:secret@srv/?x=1"},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				if _, err := normalizeServerURLs([]string{tc.in}); err == nil {
-					t.Errorf("expected error for %q", tc.in)
+				_, err := normalizeServerURLs([]string{tc.in})
+				if err == nil {
+					t.Fatalf("expected error for %q", tc.in)
+				}
+				if strings.Contains(err.Error(), "secret") {
+					t.Errorf("error must not contain password: %v", err)
 				}
 			})
 		}
