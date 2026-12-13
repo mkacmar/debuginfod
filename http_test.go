@@ -222,8 +222,8 @@ func TestUpstream_Fetch(t *testing.T) {
 		<-started
 		cancel()
 
-		if err := <-errCh; err == nil {
-			t.Error("expected error after context cancellation")
+		if err := <-errCh; !errors.Is(err, context.Canceled) {
+			t.Errorf("err = %v, want %v", err, context.Canceled)
 		}
 	})
 }

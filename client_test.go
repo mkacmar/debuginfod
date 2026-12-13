@@ -160,8 +160,12 @@ func TestClient_Fetch(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		defer cancel()
 
-		if _, err := client.Fetch(ctx, testKey); err == nil {
-			t.Error("expected error from cancelled context")
+		_, err := client.Fetch(ctx, testKey)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("err = %v, want %v", err, context.DeadlineExceeded)
+		}
+		if errors.Is(err, ErrNotFound) {
+			t.Errorf("err = %v, must not wrap %v", err, ErrNotFound)
 		}
 	})
 
