@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -97,8 +98,9 @@ func TestClient_Fetch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if resp.Meta.File != "libc.so.6" || resp.Meta.Size != 42 {
-			t.Errorf("Meta = %+v, want File=libc.so.6 Size=42", resp.Meta)
+		want := Metadata{File: "libc.so.6", Size: 42}
+		if !reflect.DeepEqual(resp.Meta, want) {
+			t.Errorf("Meta = %+v, want %+v", resp.Meta, want)
 		}
 		if got := readAndClose(t, resp); string(got) != "data" {
 			t.Errorf("body = %q, want %q", got, "data")
@@ -196,7 +198,7 @@ func TestClient_Fetch(t *testing.T) {
 			t.Errorf("body = %q, want %q", got, testPayload)
 		}
 		if got := attempts.Load(); got < 2 {
-			t.Errorf("transient server attempts = %d, want >= 2 (must be retried past initial 503)", got)
+			t.Errorf("transient server attempts = %d, want >= 2", got)
 		}
 	})
 

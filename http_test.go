@@ -161,7 +161,7 @@ func TestUpstream_Fetch(t *testing.T) {
 					t.Fatalf("status %d: expected error", tc.code)
 				}
 				if tc.wantIs != nil && !errors.Is(err, tc.wantIs) {
-					t.Errorf("status %d: err = %v, want errors.Is(_, %v)", tc.code, err, tc.wantIs)
+					t.Errorf("status %d: err = %v, want %v", tc.code, err, tc.wantIs)
 				}
 				if tc.wantNotIs != nil && errors.Is(err, tc.wantNotIs) {
 					t.Errorf("status %d: err = %v, must not wrap %v", tc.code, err, tc.wantNotIs)

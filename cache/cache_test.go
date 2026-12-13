@@ -117,7 +117,7 @@ func TestDiskCache_Get(t *testing.T) {
 			t.Errorf("hit open payload = %q, want %q", got, payload)
 		}
 		if len(fetcher.calls) != 1 {
-			t.Errorf("fetcher calls = %d, want 1 (second open should be a hit)", len(fetcher.calls))
+			t.Errorf("fetcher calls = %d, want 1", len(fetcher.calls))
 		}
 	})
 
@@ -245,7 +245,7 @@ func TestDiskCache_Get(t *testing.T) {
 		warm.Close()
 		assertMetaEqual(t, "warm", warm.Meta, meta)
 		if len(fetcher.calls) != 1 {
-			t.Errorf("fetcher calls = %d, want 1 (warm hit must not refetch)", len(fetcher.calls))
+			t.Errorf("fetcher calls = %d, want 1", len(fetcher.calls))
 		}
 	})
 
@@ -270,7 +270,7 @@ func TestDiskCache_Get(t *testing.T) {
 		defer entry.Close()
 		assertMetaEqual(t, "legacy entry", entry.Meta, debuginfod.Metadata{})
 		if len(fetcher.calls) != 0 {
-			t.Errorf("fetcher calls = %d, want 0 (legacy body is a hit)", len(fetcher.calls))
+			t.Errorf("fetcher calls = %d, want 0", len(fetcher.calls))
 		}
 	})
 
@@ -300,7 +300,7 @@ func TestDiskCache_Get(t *testing.T) {
 		defer entry.Close()
 		assertMetaEqual(t, "corrupt sidecar", entry.Meta, debuginfod.Metadata{})
 		if len(fetcher.calls) != 0 {
-			t.Errorf("fetcher calls = %d, want 0 (body is a hit despite corrupt sidecar)", len(fetcher.calls))
+			t.Errorf("fetcher calls = %d, want 0", len(fetcher.calls))
 		}
 	})
 
@@ -445,7 +445,7 @@ func TestDiskCache_Delete(t *testing.T) {
 			t.Errorf("sidecar should be gone, stat err = %v", err)
 		}
 		if _, err := os.Stat(filepath.Join(dir, testBuildID)); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("buildID dir should be pruned (body + metadata), stat err = %v", err)
+			t.Errorf("buildID dir should be pruned, stat err = %v", err)
 		}
 	})
 }

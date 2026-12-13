@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -96,8 +97,8 @@ func TestRetrier_Fetch(t *testing.T) {
 		}
 		readAndClose(t, rc)
 
-		if meta.File != "libc.so.6" || meta.Size != 42 {
-			t.Errorf("Meta = %+v, want File=libc.so.6 Size=42", meta)
+		if !reflect.DeepEqual(meta, inner.meta) {
+			t.Errorf("Meta = %+v, want %+v", meta, inner.meta)
 		}
 	})
 
@@ -177,7 +178,7 @@ func TestRetrier_Fetch(t *testing.T) {
 			t.Errorf("err = %v, does not wrap %v", err, transient)
 		}
 		if inner.callCount() != 1 {
-			t.Errorf("inner calls = %d, want 1 (no retry once ctx is done)", inner.callCount())
+			t.Errorf("inner calls = %d, want 1", inner.callCount())
 		}
 	})
 }

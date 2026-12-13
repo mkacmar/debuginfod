@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -54,8 +55,8 @@ func TestRace_Fetch(t *testing.T) {
 		}
 		readAndClose(t, rc)
 
-		if meta.File != "winner.debug" || meta.Size != 7 {
-			t.Errorf("Meta = %+v, want the winner's (File=winner.debug Size=7)", meta)
+		if !reflect.DeepEqual(meta, winner.meta) {
+			t.Errorf("Meta = %+v, want %+v", meta, winner.meta)
 		}
 	})
 
@@ -185,7 +186,7 @@ func TestRace_Fetch(t *testing.T) {
 				}
 				for _, want := range tc.wantIs {
 					if !errors.Is(err, want) {
-						t.Errorf("err = %v, want errors.Is(_, %v) == true", err, want)
+						t.Errorf("err = %v, want %v", err, want)
 					}
 				}
 				for _, notWant := range tc.wantNotIs {
