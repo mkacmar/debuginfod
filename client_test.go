@@ -190,35 +190,105 @@ func TestClient_PerUpstreamRetry_IndependentOf404Peer(t *testing.T) {
 	}
 }
 
-// TestClient_UnresolvedTransport_SuppressesNotFound asserts that a peer's authoritative 404 does not become the pool's verdict when another upstream remains unresolved.
-func TestClient_UnresolvedTransport_SuppressesNotFound(t *testing.T) {
-	notFoundSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.NotFound(w, r)
-	}))
-	defer notFoundSrv.Close()
-
-	brokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "boom", http.StatusServiceUnavailable)
-	}))
-	defer brokenSrv.Close()
-
+func TestClient_AllServersMissing_IsNotFound(t *testing.T) {
+	var hits atomic.Int32
+	var urls []string
+	for _, code := range []int{http.StatusNotFound, http.StatusGone} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			w.WriteHeader(code)
+		}))
+		defer srv.Close()
+		urls = append(urls, srv.URL)
+	}
 	noBackoff := func(int) time.Duration { return 0 }
 	client := mustNewClient(t, Options{
-		ServerURLs: []string{notFoundSrv.URL, brokenSrv.URL},
+		ServerURLs: urls,
 		HTTP: HTTPOptions{
-			MaxRetries: 1,
+			MaxRetries: 2,
 			Backoff:    noBackoff,
 		},
 	})
 
 	_, err := client.Fetch(context.Background(), testKey)
-	if err == nil {
-		t.Fatal("expected error, got nil")
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("err = %v, want %v", err, ErrNotFound)
 	}
-	if errors.Is(err, ErrNotFound) {
-		t.Errorf("err = %v, must not wrap ErrNotFound (unresolved transport error means pool verdict is unknown)", err)
+	if errors.Is(err, ErrInconclusive) {
+		t.Errorf("err = %v, must not wrap ErrInconclusive", err)
 	}
-	if !strings.Contains(err.Error(), "503") {
-		t.Errorf("err = %v, expected to wrap the 503 transport error", err)
+	if got := hits.Load(); got != 2 {
+		t.Errorf("requests = %d, want 2", got)
+	}
+}
+
+func TestClient_PermanentStatus_IsNotRetried(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	noBackoff := func(int) time.Duration { return 0 }
+	client := mustNewClient(t, Options{
+		ServerURLs: []string{srv.URL},
+		HTTP: HTTPOptions{
+			MaxRetries: 2,
+			Backoff:    noBackoff,
+		},
+	})
+
+	_, err := client.Fetch(context.Background(), testKey)
+	if !errors.Is(err, ErrInconclusive) {
+		t.Errorf("err = %v, want %v", err, ErrInconclusive)
+	}
+	if got := hits.Load(); got != 1 {
+		t.Errorf("requests = %d, want 1", got)
+	}
+}
+
+func TestClient_AbsentAndOtherStatus_IsInconclusive(t *testing.T) {
+	cases := []struct {
+		name  string
+		codes []int
+	}{
+		{"404_and_400", []int{404, 400}},
+		{"404_and_401", []int{404, 401}},
+		{"404_and_403", []int{404, 403}},
+		{"404_and_503", []int{404, 503}},
+		{"410_and_403", []int{410, 403}},
+		{"410_and_503", []int{410, 503}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var urls []string
+			for _, code := range tc.codes {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(code)
+				}))
+				defer srv.Close()
+				urls = append(urls, srv.URL)
+			}
+			noBackoff := func(int) time.Duration { return 0 }
+			client := mustNewClient(t, Options{
+				ServerURLs: urls,
+				HTTP: HTTPOptions{
+					MaxRetries: 1,
+					Backoff:    noBackoff,
+				},
+			})
+
+			_, err := client.Fetch(context.Background(), testKey)
+			if !errors.Is(err, ErrInconclusive) {
+				t.Fatalf("err = %v, want %v", err, ErrInconclusive)
+			}
+			if errors.Is(err, ErrNotFound) {
+				t.Errorf("err = %v, must not wrap %v", err, ErrNotFound)
+			}
+			if want := fmt.Sprint(tc.codes[1]); !strings.Contains(err.Error(), want) {
+				t.Errorf("err = %v, expected to mention %s", err, want)
+			}
+		})
 	}
 }

@@ -118,7 +118,7 @@ func TestRace_WinnerCloseCancelsContext(t *testing.T) {
 	})
 }
 
-func TestRace_ErrorPriority(t *testing.T) {
+func TestRace_ErrorOutcome(t *testing.T) {
 	transientA := errors.New("server A unreachable")
 	transientB := errors.New("server B unreachable")
 
@@ -130,48 +130,43 @@ func TestRace_ErrorPriority(t *testing.T) {
 		wantContains []string
 	}{
 		{
-			name:         "TransportErrorMakesNotFoundNonAuthoritative",
-			errs:         []error{transientA, ErrNotFound},
-			wantIs:       []error{transientA},
+			name:         "TransportErrorMakesAbsentInconclusive",
+			errs:         []error{transientA, errAbsent},
+			wantIs:       []error{ErrInconclusive, transientA},
 			wantNotIs:    []error{ErrNotFound},
-			wantContains: []string{ErrNotFound.Error()},
+			wantContains: []string{errAbsent.Error()},
 		},
 		{
-			name:         "TransportErrorMakesAuthRequiredNonAuthoritative",
-			errs:         []error{transientA, ErrAuthRequired},
-			wantIs:       []error{transientA},
-			wantNotIs:    []error{ErrAuthRequired},
-			wantContains: []string{ErrAuthRequired.Error()},
+			name:         "TransportErrorWithPermanent",
+			errs:         []error{transientA, errPermanent},
+			wantIs:       []error{ErrInconclusive, transientA},
+			wantNotIs:    []error{ErrNotFound},
+			wantContains: []string{errPermanent.Error()},
 		},
 		{
-			name:         "TransientAndBothAuthoritativeSentinels",
-			errs:         []error{transientA, ErrNotFound, ErrAuthRequired},
-			wantIs:       []error{transientA},
-			wantNotIs:    []error{ErrNotFound, ErrAuthRequired},
-			wantContains: []string{ErrNotFound.Error(), ErrAuthRequired.Error()},
+			name:         "PermanentMakesAbsentInconclusive",
+			errs:         []error{errPermanent, errAbsent},
+			wantIs:       []error{ErrInconclusive},
+			wantNotIs:    []error{ErrNotFound},
+			wantContains: []string{errPermanent.Error(), errAbsent.Error()},
 		},
 		{
-			name:      "NotFoundBeatsAuthRequired",
-			errs:      []error{ErrAuthRequired, ErrNotFound},
+			name:      "AllAbsent",
+			errs:      []error{errAbsent, errAbsent},
 			wantIs:    []error{ErrNotFound},
-			wantNotIs: []error{ErrAuthRequired},
+			wantNotIs: []error{ErrInconclusive},
 		},
 		{
-			name:   "AllNotFound",
-			errs:   []error{ErrNotFound, ErrNotFound},
-			wantIs: []error{ErrNotFound},
-		},
-		{
-			name:      "AllAuthRequired",
-			errs:      []error{ErrAuthRequired, ErrAuthRequired},
-			wantIs:    []error{ErrAuthRequired},
+			name:      "AllPermanentIsInconclusive",
+			errs:      []error{errPermanent, errPermanent},
+			wantIs:    []error{ErrInconclusive},
 			wantNotIs: []error{ErrNotFound},
 		},
 		{
 			name:      "AllTransportErrorsJoined",
 			errs:      []error{transientA, transientB},
-			wantIs:    []error{transientA, transientB},
-			wantNotIs: []error{ErrNotFound, ErrAuthRequired},
+			wantIs:    []error{ErrInconclusive, transientA, transientB},
+			wantNotIs: []error{ErrNotFound},
 		},
 	}
 

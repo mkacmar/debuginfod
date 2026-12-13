@@ -11,7 +11,7 @@ import (
 	"go.kacmar.sk/debuginfod/key"
 )
 
-// retrier retries transport errors with backoff. ErrNotFound and ErrAuthRequired short-circuit.
+// retrier retries failed fetches with backoff, except errors wrapping errPermanent.
 type retrier struct {
 	inner      source
 	maxRetries int
@@ -29,7 +29,7 @@ func (r *retrier) Fetch(ctx context.Context, k key.Key) (io.ReadCloser, Metadata
 		if err == nil {
 			return body, meta, nil
 		}
-		if errors.Is(err, ErrNotFound) || errors.Is(err, ErrAuthRequired) {
+		if errors.Is(err, errPermanent) {
 			return nil, Metadata{}, err
 		}
 		if retry >= r.maxRetries {

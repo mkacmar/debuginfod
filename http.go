@@ -14,8 +14,12 @@ import (
 	"go.kacmar.sk/debuginfod/key"
 )
 
+var (
+	errPermanent = errors.New("permanent failure")
+	errAbsent    = fmt.Errorf("artifact absent: %w", errPermanent)
+)
+
 // upstream fetches artifacts from a single debuginfod server.
-// 200 returns the response body, 401/403 produce ErrAuthRequired, other 4xx produce ErrNotFound, 5xx/429/transport failures bubble up as retryable errors.
 type upstream struct {
 	serverURL  *url.URL
 	httpClient *http.Client
@@ -39,14 +43,14 @@ func (s *upstream) Fetch(ctx context.Context, k key.Key) (io.ReadCloser, Metadat
 
 	if resp.StatusCode != http.StatusOK {
 		_ = resp.Body.Close()
-		if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
+		switch {
+		case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
+			return nil, Metadata{}, fmt.Errorf("%s: server returned %d: %w", redactedURL, resp.StatusCode, errAbsent)
+		case resp.StatusCode >= 500 || resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests:
 			return nil, Metadata{}, fmt.Errorf("%s: server returned %d", redactedURL, resp.StatusCode)
+		default:
+			return nil, Metadata{}, fmt.Errorf("%s: server returned %d: %w", redactedURL, resp.StatusCode, errPermanent)
 		}
-		sentinel := ErrNotFound
-		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			sentinel = ErrAuthRequired
-		}
-		return nil, Metadata{}, fmt.Errorf("%s: server returned %d: %w", redactedURL, resp.StatusCode, sentinel)
 	}
 
 	return resp.Body, parseMetadata(resp.Header), nil

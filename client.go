@@ -35,13 +35,12 @@ var defaultUserAgent = sync.OnceValue(func() string {
 })
 
 // source is a read-only origin for debuginfod artifacts.
-// An error wrapping ErrNotFound means the source authoritatively reports the artifact as absent.
-// Transport errors are retryable.
+// Errors wrapping errPermanent are not retried, and errAbsent means the artifact is missing.
 type source interface {
 	Fetch(ctx context.Context, k key.Key) (io.ReadCloser, Metadata, error)
 }
 
-// Client queries one or more upstream debuginfod servers in parallel and returns the first body-bearing response.
+// Client queries one or more debuginfod servers in parallel and returns the first body-bearing response.
 type Client struct {
 	source source
 }
@@ -58,14 +57,14 @@ type Options struct {
 
 type HTTPOptions struct {
 	// Client is the HTTP client used for debuginfod requests.
-	// Supply a custom client to inject authentication, configure TLS, or set per-attempt timeouts.
 	// If nil, a client wrapping a cloned http.DefaultTransport is used.
 	Client *http.Client
 
-	// MaxRetries is the maximum number of additional retry rounds after the initial attempt.
+	// MaxRetries is the maximum number of retries per server after the initial attempt.
+	// If zero, retries are disabled.
 	MaxRetries int
 
-	// Backoff returns the delay before retry round n (starting at 1).
+	// Backoff returns the delay before retry n (starting at 1).
 	// If nil, a default exponential backoff with jitter is used.
 	Backoff func(retry int) time.Duration
 
@@ -131,8 +130,8 @@ func NewClient(opts Options) (*Client, error) {
 	return &Client{source: pipeline}, nil
 }
 
-// Fetch streams the artifact for k from the configured servers.
-// It returns ErrNotFound if no upstream has the artifact, ErrAuthRequired if at least one upstream needed auth and no other source could satisfy it, or a wrapped transport error after retries are exhausted.
+// Fetch streams the artifact for k from the first configured server that has it.
+// It returns ErrNotFound if every configured server reports the artifact missing, or an error matching ErrInconclusive if at least one could not answer.
 func (c *Client) Fetch(ctx context.Context, k key.Key) (Response, error) {
 	if err := k.Validate(); err != nil {
 		return Response{}, err

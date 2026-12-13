@@ -2,8 +2,8 @@ package debuginfod
 
 import "errors"
 
-// ErrNotFound is returned when no upstream server has the requested artifact.
+// ErrNotFound is returned when every configured server reported the artifact missing (404 or 410).
 var ErrNotFound = errors.New("debuginfod: artifact not found")
 
-// ErrAuthRequired is returned when at least one upstream rejected the request with 401 or 403 and no other source could satisfy it.
-var ErrAuthRequired = errors.New("debuginfod: authentication required")
+// ErrInconclusive matches the error returned when no server served the artifact and at least one could not answer, so the artifact may exist.
+var ErrInconclusive = errors.New("debuginfod: result inconclusive")

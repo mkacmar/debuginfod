@@ -115,7 +115,7 @@ func TestUpstream_SendsUserAgent(t *testing.T) {
 }
 
 // TestUpstream_StatusMapping asserts how upstream translates upstream status codes into errors.
-// 401/403 produce ErrAuthRequired, other 4xx produce ErrNotFound, 5xx/429 produce transport errors that engage the retry layer.
+// 404/410 produce errAbsent, 5xx/408/429 produce retryable errors, any other status produces errPermanent.
 func TestUpstream_StatusMapping(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -123,17 +123,20 @@ func TestUpstream_StatusMapping(t *testing.T) {
 		wantIs    error
 		wantNotIs error
 	}{
-		{"400_BadRequest", 400, ErrNotFound, nil},
-		{"404_NotFound", 404, ErrNotFound, nil},
-		{"405_MethodNotAllowed", 405, ErrNotFound, nil},
-		{"410_Gone", 410, ErrNotFound, nil},
-		{"401_Unauthorized", 401, ErrAuthRequired, ErrNotFound},
-		{"403_Forbidden", 403, ErrAuthRequired, ErrNotFound},
-		{"429_TooManyRequests", 429, nil, ErrNotFound},
-		{"500_InternalServerError", 500, nil, ErrNotFound},
-		{"502_BadGateway", 502, nil, ErrNotFound},
-		{"503_ServiceUnavailable", 503, nil, ErrNotFound},
-		{"504_GatewayTimeout", 504, nil, ErrNotFound},
+		{"400_BadRequest", 400, errPermanent, errAbsent},
+		{"404_NotFound", 404, errAbsent, nil},
+		{"405_MethodNotAllowed", 405, errPermanent, errAbsent},
+		{"410_Gone", 410, errAbsent, nil},
+		{"401_Unauthorized", 401, errPermanent, errAbsent},
+		{"403_Forbidden", 403, errPermanent, errAbsent},
+		{"408_RequestTimeout", 408, nil, errPermanent},
+		{"429_TooManyRequests", 429, nil, errPermanent},
+		{"204_NoContent", 204, errPermanent, errAbsent},
+		{"301_MovedPermanently", 301, errPermanent, errAbsent},
+		{"500_InternalServerError", 500, nil, errPermanent},
+		{"502_BadGateway", 502, nil, errPermanent},
+		{"503_ServiceUnavailable", 503, nil, errPermanent},
+		{"504_GatewayTimeout", 504, nil, errPermanent},
 	}
 
 	for _, tc := range cases {
@@ -158,14 +161,14 @@ func TestUpstream_StatusMapping(t *testing.T) {
 	}
 }
 
-func TestUpstream_NetworkErrorIsNotErrNotFound(t *testing.T) {
+func TestUpstream_NetworkErrorIsNotAbsent(t *testing.T) {
 	src := newTestUpstream(t, unreachableURL(t))
 	_, _, err := src.Fetch(context.Background(), testKey)
 	if err == nil {
 		t.Fatal("expected error from unreachable server")
 	}
-	if errors.Is(err, ErrNotFound) {
-		t.Errorf("network failure must not be reported as ErrNotFound: %v", err)
+	if errors.Is(err, errAbsent) {
+		t.Errorf("network failure must not be reported as absent: %v", err)
 	}
 }
 

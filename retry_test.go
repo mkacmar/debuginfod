@@ -107,8 +107,8 @@ func TestRetrier_TerminalErrorsShortCircuit(t *testing.T) {
 		name string
 		err  error
 	}{
-		{"NotFound", ErrNotFound},
-		{"AuthRequired", ErrAuthRequired},
+		{"Absent", errAbsent},
+		{"Permanent", errPermanent},
 	}
 
 	for _, tc := range cases {
