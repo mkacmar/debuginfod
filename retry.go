@@ -45,7 +45,7 @@ func (r *retrier) Fetch(ctx context.Context, k key.Key) (io.ReadCloser, Metadata
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return nil, Metadata{}, ctx.Err()
+			return nil, Metadata{}, fmt.Errorf("debuginfod: %w during backoff: %w", ctx.Err(), err)
 		case <-timer.C:
 		}
 	}

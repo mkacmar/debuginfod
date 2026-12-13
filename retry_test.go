@@ -177,6 +177,9 @@ func TestRetrier_ContextCancellationDuringBackoff(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v, want context.Canceled", err)
 	}
+	if !errors.Is(err, transient) {
+		t.Errorf("err = %v, does not wrap %v", err, transient)
+	}
 	if inner.callCount() != 1 {
 		t.Errorf("inner calls = %d, want 1 (no retry once ctx is done)", inner.callCount())
 	}
