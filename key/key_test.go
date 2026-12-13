@@ -33,10 +33,10 @@ func TestKey_ConstructorsLowercaseBuildID(t *testing.T) {
 		name string
 		key  Key
 	}{
-		{"DebugInfo", DebugInfo(mixed)},
-		{"Executable", Executable(mixed)},
-		{"Source", Source(mixed, "/x")},
-		{"Section", Section(mixed, ".text")},
+		{"debuginfo", DebugInfo(mixed)},
+		{"executable", Executable(mixed)},
+		{"source", Source(mixed, "/x")},
+		{"section", Section(mixed, ".text")},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -55,10 +55,10 @@ func TestKey_Accessors(t *testing.T) {
 		wantBuild string
 		wantQual  string
 	}{
-		{"DebugInfo", DebugInfo(testBuildID), KindDebugInfo, testBuildID, ""},
-		{"Executable", Executable(testBuildID), KindExecutable, testBuildID, ""},
-		{"Source", Source(testBuildID, "/usr/src/main.c"), KindSource, testBuildID, "/usr/src/main.c"},
-		{"Section", Section(testBuildID, ".text"), KindSection, testBuildID, ".text"},
+		{"debuginfo", DebugInfo(testBuildID), KindDebugInfo, testBuildID, ""},
+		{"executable", Executable(testBuildID), KindExecutable, testBuildID, ""},
+		{"source", Source(testBuildID, "/usr/src/main.c"), KindSource, testBuildID, "/usr/src/main.c"},
+		{"section", Section(testBuildID, ".text"), KindSection, testBuildID, ".text"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -125,32 +125,32 @@ func TestKey_Validate(t *testing.T) {
 		key       Key
 		wantError bool
 	}{
-		{"DebugInfo", DebugInfo(testBuildID), false},
-		{"Executable", Executable(testBuildID), false},
-		{"SourceAbsolute", Source(testBuildID, "/usr/src/main.c"), false},
-		{"SectionSimple", Section(testBuildID, ".text"), false},
-		{"SectionWithSlash", Section(testBuildID, ".rela/.text"), false},
+		{"debuginfo", DebugInfo(testBuildID), false},
+		{"executable", Executable(testBuildID), false},
+		{"source absolute", Source(testBuildID, "/usr/src/main.c"), false},
+		{"section simple", Section(testBuildID, ".text"), false},
+		{"section with slash", Section(testBuildID, ".rela/.text"), false},
 
-		{"ZeroValue", Key{}, true},
-		{"EmptyBuildID", DebugInfo(""), true},
-		{"OddBuildID", DebugInfo("abc"), true},
-		{"NonHexBuildID", DebugInfo("aabbggdd"), true},
-		{"BuildIDWithSpace", DebugInfo("aabb ccdd"), true},
-		{"BuildIDWithNewline", DebugInfo("aabb\nccdd"), true},
-		{"BuildIDWithSlash", DebugInfo("../../etc"), true},
+		{"zero value", Key{}, true},
+		{"empty build ID", DebugInfo(""), true},
+		{"odd build ID", DebugInfo("abc"), true},
+		{"non-hex build ID", DebugInfo("aabbggdd"), true},
+		{"build ID with space", DebugInfo("aabb ccdd"), true},
+		{"build ID with newline", DebugInfo("aabb\nccdd"), true},
+		{"build ID with slash", DebugInfo("../../etc"), true},
 
-		{"SourceEmptyQualifier", Source(testBuildID, ""), true},
-		{"SourceRelative", Source(testBuildID, "usr/src/main.c"), true},
-		{"SourceDotSegment", Source(testBuildID, "/a/./b"), true},
-		{"SourceDotDotSegment", Source(testBuildID, "/a/../b"), true},
-		{"SourceEmptySegment", Source(testBuildID, "/a//b"), true},
-		{"SourceTrailingSlash", Source(testBuildID, "/a/b/"), true},
-		{"SourceJustSlash", Source(testBuildID, "/"), true},
+		{"source empty path", Source(testBuildID, ""), true},
+		{"source relative", Source(testBuildID, "usr/src/main.c"), true},
+		{"source dot segment", Source(testBuildID, "/a/./b"), true},
+		{"source dot-dot segment", Source(testBuildID, "/a/../b"), true},
+		{"source empty segment", Source(testBuildID, "/a//b"), true},
+		{"source trailing slash", Source(testBuildID, "/a/b/"), true},
+		{"source just slash", Source(testBuildID, "/"), true},
 
-		{"SectionEmptyQualifier", Section(testBuildID, ""), true},
-		{"SectionDot", Section(testBuildID, "."), true},
-		{"SectionDotDot", Section(testBuildID, ".."), true},
-		{"SectionNull", Section(testBuildID, ".text\x00"), true},
+		{"section empty name", Section(testBuildID, ""), true},
+		{"section dot", Section(testBuildID, "."), true},
+		{"section dot-dot", Section(testBuildID, ".."), true},
+		{"section null byte", Section(testBuildID, ".text\x00"), true},
 	}
 
 	for _, tc := range tests {

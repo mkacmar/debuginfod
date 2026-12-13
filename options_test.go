@@ -12,43 +12,82 @@ import (
 	"go.kacmar.sk/debuginfod/key"
 )
 
-func TestNewClient_RejectsInvalidOptions(t *testing.T) {
-	cases := []struct {
-		name string
-		opts Options
-	}{
-		{"NoServers", Options{}},
-		{"NegativeMaxRetries", Options{
-			ServerURLs: []string{"http://srv"},
-			HTTP:       HTTPOptions{MaxRetries: -1},
-		}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if _, err := NewClient(tc.opts); err == nil {
-				t.Error("expected error, got nil")
-			}
-		})
-	}
-}
-
-func TestClient_NormalizesServerURLs(t *testing.T) {
-	var hits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-		http.NotFound(w, r)
-	}))
-	defer srv.Close()
-
-	client := mustNewClient(t, Options{
-		ServerURLs: []string{srv.URL, srv.URL + "/", srv.URL},
+func TestNewClient(t *testing.T) {
+	t.Run("rejects invalid options", func(t *testing.T) {
+		cases := []struct {
+			name string
+			opts Options
+		}{
+			{"no servers", Options{}},
+			{"negative max retries", Options{
+				ServerURLs: []string{"http://srv"},
+				HTTP:       HTTPOptions{MaxRetries: -1},
+			}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				if _, err := NewClient(tc.opts); err == nil {
+					t.Error("expected error, got nil")
+				}
+			})
+		}
 	})
 
-	_, _ = client.Fetch(context.Background(), key.DebugInfo(testBuildID))
+	t.Run("deduplicates server URLs", func(t *testing.T) {
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			http.NotFound(w, r)
+		}))
+		defer srv.Close()
 
-	if got := hits.Load(); got != 1 {
-		t.Errorf("expected 1 request after URL normalization, got %d", got)
-	}
+		client := mustNewClient(t, Options{
+			ServerURLs: []string{srv.URL, srv.URL + "/", srv.URL},
+		})
+
+		_, _ = client.Fetch(context.Background(), key.DebugInfo(testBuildID))
+
+		if got := hits.Load(); got != 1 {
+			t.Errorf("expected 1 request after URL normalization, got %d", got)
+		}
+	})
+
+	t.Run("sets user agent", func(t *testing.T) {
+		cases := []struct {
+			name      string
+			userAgent string
+			want      string
+		}{
+			{"custom", "myapp/1.0", "myapp/1.0"},
+			{"default", "", defaultUserAgent()},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var gotUA string
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					gotUA = r.Header.Get("User-Agent")
+					fmt.Fprint(w, "data")
+				}))
+				defer srv.Close()
+
+				client := mustNewClient(t, Options{
+					ServerURLs: []string{srv.URL},
+					HTTP:       HTTPOptions{UserAgent: tc.userAgent},
+				})
+
+				rc, err := client.Fetch(context.Background(), key.DebugInfo(testBuildID))
+				if err != nil {
+					t.Fatal(err)
+				}
+				readAndClose(t, rc)
+
+				if gotUA != tc.want {
+					t.Errorf("User-Agent = %q, want %q", gotUA, tc.want)
+				}
+			})
+		}
+	})
 }
 
 func TestNormalizeServerURLs(t *testing.T) {
@@ -113,41 +152,4 @@ func TestNormalizeServerURLs(t *testing.T) {
 			})
 		}
 	})
-}
-
-func TestClient_UserAgent(t *testing.T) {
-	cases := []struct {
-		name      string
-		userAgent string
-		want      string
-	}{
-		{"custom", "myapp/1.0", "myapp/1.0"},
-		{"default", "", defaultUserAgent()},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			var gotUA string
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				gotUA = r.Header.Get("User-Agent")
-				fmt.Fprint(w, "data")
-			}))
-			defer srv.Close()
-
-			client := mustNewClient(t, Options{
-				ServerURLs: []string{srv.URL},
-				HTTP:       HTTPOptions{UserAgent: tc.userAgent},
-			})
-
-			rc, err := client.Fetch(context.Background(), key.DebugInfo(testBuildID))
-			if err != nil {
-				t.Fatal(err)
-			}
-			readAndClose(t, rc)
-
-			if gotUA != tc.want {
-				t.Errorf("User-Agent = %q, want %q", gotUA, tc.want)
-			}
-		})
-	}
 }
