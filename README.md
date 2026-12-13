@@ -8,17 +8,13 @@
 
 A Go client library for [debuginfod](https://sourceware.org/elfutils/Debuginfod.html) servers.
 
-Queries every configured server in parallel and returns the first authoritative response. An optional companion package provides on-disk caching.
-
-See [API documentation](https://pkg.go.dev/go.kacmar.sk/debuginfod) for details.
+Queries every configured server in parallel and returns the first successful response. An optional companion package provides on-disk caching.
 
 ## Installation
 
 ```sh
 go get go.kacmar.sk/debuginfod
 ```
-
-Requires Go 1.26.2 or later.
 
 ## Usage
 
@@ -28,8 +24,11 @@ import (
     "go.kacmar.sk/debuginfod/key"
 )
 
+var logger *slog.Logger
+
 client, err := debuginfod.NewClient(debuginfod.Options{
     ServerURLs: []string{"https://debuginfod.elfutils.org"},
+    Logger:     logger,
 })
 if err != nil {
     return err
@@ -42,38 +41,72 @@ if err != nil {
 defer resp.Close()
 ```
 
-`Fetch` returns a [`Response`](https://pkg.go.dev/go.kacmar.sk/debuginfod#Response) that embeds an `io.ReadCloser` for the body alongside a `Meta` field. `Meta` carries the server's `X-DEBUGINFOD-*` response headers, which include the size, the suggested file name, the source archive, and the per-file IMA signature. Because the reader is embedded, you can call `Read` and `Close` directly on the `Response`, and each field is left at its zero value whenever the server omits the corresponding header.
-
-The [`key`](https://pkg.go.dev/go.kacmar.sk/debuginfod/key) package exposes constructors for the four artifact kinds: `DebugInfo`, `Executable`, `Source`, and `Section`. All options besides `ServerURLs` are optional. See [`Options`](https://pkg.go.dev/go.kacmar.sk/debuginfod#Options) for the full list.
-
 ### Error handling
 
-If any server returns the artifact, it is returned immediately. Otherwise the library waits for every server to respond and reports one of:
+If any configured server has the artifact, it is returned immediately. Otherwise the error says why none did:
 
-- [`ErrNotFound`](https://pkg.go.dev/go.kacmar.sk/debuginfod#ErrNotFound) when at least one server returned 404 or 410, a definitive absence.
-- [`ErrAuthRequired`](https://pkg.go.dev/go.kacmar.sk/debuginfod#ErrAuthRequired) when no server returned 404 or 410 and at least one returned 401 or 403, a hint to provide credentials.
+- `ErrNotFound`: all configured servers reported the artifact missing (404 or 410).
+- `ErrInconclusive`: at least one configured server could not answer, for example because of a network error, a 5xx or a 401, so the artifact may exist. Don't treat it as missing. The error message lists each server's result.
 
-5xx and 429 responses propagate as transport errors and are retried, while all other 4xx codes are folded into `ErrNotFound`.
+### Retries
 
-### Caching
-
-The [`cache`](https://pkg.go.dev/go.kacmar.sk/debuginfod/cache) subpackage provides [`DiskCache`](https://pkg.go.dev/go.kacmar.sk/debuginfod/cache#DiskCache), a filesystem-backed cache that wraps a `Client` (or any value implementing the package's `Fetcher` interface) and returns [`Entry`](https://pkg.go.dev/go.kacmar.sk/debuginfod/cache#Entry) handles suitable for random-access reads, for example ELF parsing via [`debug/elf`](https://pkg.go.dev/debug/elf). An `Entry` embeds an `*os.File` (so `ReadAt`, `Close`, and `Name` work directly) and carries the artifact's `Meta`.
+Retries are off by default.
 
 ```go
-import (
-    "go.kacmar.sk/debuginfod"
-    "go.kacmar.sk/debuginfod/cache"
-    "go.kacmar.sk/debuginfod/key"
-)
-
-userCacheDir, err := os.UserCacheDir()
+backoff, err := debuginfod.ExponentialBackoff(time.Second, 30*time.Second)
 if err != nil {
     return err
 }
 
 client, err := debuginfod.NewClient(debuginfod.Options{
     ServerURLs: []string{"https://debuginfod.elfutils.org"},
+    HTTP: debuginfod.HTTPOptions{
+        MaxRetries: 3,
+        Backoff:    backoff,
+    },
 })
+```
+
+### Timeouts
+
+There are no timeouts beyond the default transport's dial and TLS handshake limits. Set a deadline on the context:
+
+```go
+ctx, cancel := context.WithTimeout(ctx, time.Minute)
+defer cancel()
+
+resp, err := client.Fetch(ctx, key.DebugInfo(buildID))
+```
+
+A miss waits for every server, so it takes as long as the slowest one, including its retries. The deadline also cuts off the body stream, so size it for the largest artifact. For per-attempt limits, pass your own `http.Client` via `HTTPOptions.Client`.
+
+### Authentication
+
+For private servers, pass an `http.Client` whose transport adds the credentials. For shared or public servers, set `UserAgent` to identify your tool to the operators.
+
+```go
+var authTransport http.RoundTripper
+
+client, err := debuginfod.NewClient(debuginfod.Options{
+    ServerURLs: []string{"https://debuginfod.example.com"},
+    HTTP: debuginfod.HTTPOptions{
+        Client:    &http.Client{Transport: authTransport},
+        UserAgent: "my-tool/1.0",
+    },
+})
+```
+
+### Caching
+
+The `cache` subpackage provides an optional on-disk cache.
+
+```go
+import (
+    "go.kacmar.sk/debuginfod/cache"
+    "go.kacmar.sk/debuginfod/key"
+)
+
+userCacheDir, err := os.UserCacheDir()
 if err != nil {
     return err
 }
@@ -94,72 +127,9 @@ if err != nil {
 defer entry.Close()
 ```
 
-Writes commit atomically through a staging file, and the cache is symlink-safe because it refuses to follow symlinks that point outside the cache directory. `Get` resolves cache hits without invoking the underlying `Client`, and on a miss it streams the fetched response to disk before returning the committed file.
-
-Response metadata is persisted in a per-buildID `.meta/` subdirectory that mirrors the body layout, so the sidecar for `<buildID>/debuginfo` lives at `<buildID>/.meta/debuginfo`. As a result, `entry.Meta` is populated on both cold fetches and warm hits, and removing a build ID directory removes its metadata in the same step, which keeps external cleanup simple.
-
-When a sidecar is missing or cannot be decoded, the metadata is treated as unknown and `Meta` comes back as its zero value rather than failing the read. That covers entries cached before metadata support existed as well as the occasional corrupt file.
-
-`DiskCache` does not bound its own size or delete old entries automatically. You can use `Delete` to remove a single entry, or manage the cache directory externally with something like a periodic sweep based on file `mtime`.
-
-`Get` does not coalesce concurrent requests for the same uncached key, so every caller fetches independently. Misses are not cached either, which means every `Get` for an absent artifact re-runs the federated lookup.
-
 ### Section requests
 
-`Fetch` with a `key.Section` calls the upstream `/section` endpoint and returns its response. Not every debuginfod server implements `/section`, in which case the call returns `ErrNotFound` and the library does not attempt any further action on its own. The library never silently escalates a section request into a full debuginfo download, because that is a policy decision left to the caller.
-
-If you want a section and the upstream cannot serve it, fetch the full debuginfo and extract the section locally with [`debug/elf`](https://pkg.go.dev/debug/elf). The `cache.DiskCache` is well-suited to this pattern since its `Entry` embeds an `*os.File`.
-
-### Retries
-
-Each retry round fans out across all configured servers in parallel. A body or an authoritative error (`ErrNotFound` or `ErrAuthRequired`) from any server ends the round. Transport errors (network failures plus 5xx and 429 responses) trigger another round.
-
-A cache miss requires every configured server to respond, since one server's 404 is not authoritative for the federation. Total latency on a miss is therefore bounded by the slowest server, not the fastest.
-
-Use a context deadline or a per-attempt HTTP transport timeout to cap this (see [Timeouts](#timeouts)).
-
-```go
-backoff, err := debuginfod.ExponentialBackoff(2*time.Second, 60*time.Second)
-if err != nil {
-    return err
-}
-
-client, err := debuginfod.NewClient(debuginfod.Options{
-    ServerURLs: []string{"https://debuginfod.elfutils.org"},
-    HTTP: debuginfod.HTTPOptions{
-        MaxRetries: 4,
-        Backoff:    backoff,
-    },
-})
-```
-
-When `Backoff` is unset, the library uses [`ExponentialBackoff`](https://pkg.go.dev/go.kacmar.sk/debuginfod#ExponentialBackoff)`(1s, 30s)` (Full Jitter, doubling each round, capped at the max).
-
-### Authentication and custom headers
-
-For private debuginfod instances, inject a custom `http.RoundTripper` via `HTTPOptions.Client` and decorate outbound requests with the auth scheme you need (per-host routing via `req.URL.Host`). The same hook covers bearer tokens, basic auth, and mTLS (`Transport.TLSClientConfig`).
-
-For shared or public servers, set `HTTPOptions.UserAgent` to identify your client to debuginfod operators.
-
-### Logging
-
-Pass a `*slog.Logger` via `Options.Logger` to surface non-fatal events such as retry attempts. When unset, the library logs nothing.
-
-```go
-client, err := debuginfod.NewClient(debuginfod.Options{
-    ServerURLs: []string{"https://debuginfod.elfutils.org"},
-    Logger:     slog.Default(),
-})
-```
-
-### Timeouts
-
-The library does not impose timeouts of its own.
-
-Two knobs cover the common cases:
-
-- **Total budget** across all servers and retries: set a deadline on the `context.Context` passed to `Fetch`. On a cache miss, this budget covers the slowest server, not the fastest (see [Retries](#retries)).
-- **Per-attempt budget**: configure your own `*http.Client` via `HTTPOptions.Client` and use `http.Client.Timeout`, `Transport.ResponseHeaderTimeout`, or a custom `net.Dialer.Timeout` (wired through `Transport.DialContext`) to bound how long any single server request may stall.
+A `key.Section` fetch calls the server's `/section` endpoint, which not every server implements. There is no fallback to a full debuginfo download, so extract the section with `debug/elf` yourself if the server lacks it.
 
 ## License
 
